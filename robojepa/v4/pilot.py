@@ -21,13 +21,16 @@ import torch
 import torch.nn.functional as F
 
 from robojepa.models import DirectTokenClassifier, Predictor, TokenScorer
-from robojepa.v4.oracle import N_CAND, TokenText, V4Split, evaluate, label_subset, split_names, summarize
+from robojepa.v4.oracle import N_CAND, TokenText, V4Split, evaluate, label_subset, random_pushes, split_names, summarize
 
 T5 = "google-t5/t5-base"
 
 
 def push(sp, scene, cand):
-    """v4 push (x0, y0, theta, L) -> (x0, y0, L cos theta, L sin theta): start point and displacement, m."""
+    """v4 push (x0, y0, theta, L) -> (x0, y0, L cos theta, L sin theta): start point and displacement, m.
+    v6: the cached action vector (one-hot type + standardized parameters) as is."""
+    if sp.meta["actions"].shape[-1] != 4:
+        return torch.from_numpy(sp.meta["actions"][scene, cand]).to(sp.device)
     x0, y0, th, L = torch.from_numpy(sp.meta["actions"][scene, cand]).to(sp.device).unbind(-1)
     return torch.stack([x0, y0, L * th.cos(), L * th.sin()], -1)
 
@@ -98,15 +101,17 @@ def main():
     rng = np.random.default_rng(a.seed)
     dev = "cuda"
     text = TokenText(T5, dev)
-    scorer = TokenScorer(text.dim, layers=4, two_frame=a.two_frame).to(dev).eval()
+    train, val = V4Split(a.features, "train", dev), V4Split(a.features, "val", dev)
+    scorer = TokenScorer(text.dim, layers=4, two_frame=a.two_frame, feat_dim=train.dim).to(dev).eval()
     scorer.load_state_dict(torch.load(a.scorer))
     scorer.requires_grad_(kind == "scorer_ft")
-    train, val = V4Split(a.features, "train", dev), V4Split(a.features, "val", dev)
+    act_dim = train.meta["actions"].shape[-1]
+    dims = dict(feat_dim=train.dim, act_dim=act_dim, act_scale=5.0 if act_dim == 4 else 1.0)
     pos, pool = label_subset(train, a.scene_frac)
     scenes = np.unique(train.scene[pool])  # predictor: these scenes' pushes (labels unused)
     val_goals = np.flatnonzero(val.meta["g_eval"])
-    model = (DirectTokenClassifier(text.dim, layers=a.layers or 10, dropout=a.dropout, token_drop=a.token_drop) if kind == "direct"
-             else Predictor(layers=a.layers or 6)).to(dev)
+    model = (DirectTokenClassifier(text.dim, layers=a.layers or 10, dropout=a.dropout, token_drop=a.token_drop, **dims)
+             if kind == "direct" else Predictor(layers=a.layers or 6, **dims)).to(dev)
     if kind == "scorer_ft" or a.eval_only and kind == "predictor":
         model.load_state_dict(torch.load(a.predictor))
     if kind == "scorer_ft":  # train the scorer; the predictor stays frozen
@@ -140,7 +145,7 @@ def main():
             elif kind == "scorer_ft":  # oracle sampling, but frames are the predictor's predicted finals
                 pi = rng.integers(len(pos[0]), size=bs // 2)
                 g = np.concatenate([pos[0][pi], pool[rng.integers(len(pool), size=bs - bs // 2)]])
-                k = np.concatenate([pos[1][pi], rng.integers(N_CAND, size=bs - bs // 2)])
+                k = np.concatenate([pos[1][pi], random_pushes(train, g[bs // 2:], rng)])
                 s = train.scene[g]
                 z0 = train.frames(s, np.full(bs, -1))
                 with torch.no_grad():
@@ -151,7 +156,7 @@ def main():
             else:  # half positive (goal, push) pairs, half random pushes of the same scene
                 pi = rng.integers(len(pos[0]), size=bs // 2)
                 g = np.concatenate([pos[0][pi], pool[rng.integers(len(pool), size=bs - bs // 2)]])
-                k = np.concatenate([pos[1][pi], rng.integers(N_CAND, size=bs - bs // 2)])
+                k = np.concatenate([pos[1][pi], random_pushes(train, g[bs // 2:], rng)])
                 s = train.scene[g]
                 logit = model(train.frames(s, np.full(bs, -1)), push(train, s, k), *text(train, g, rng))
                 y = torch.from_numpy(train.lab[g, k]).float().to(dev)
@@ -188,6 +193,9 @@ def main():
         sc, cos = score_decisions(kind, model, scorer, sp, text, goals)
         rows = evaluate(sc, sp, goals)
         res = {"all": {**summarize(rows), "pred_cos": cos}}
+        if any(r["act"] for r in rows):
+            res["act_heldout"] = summarize([r for r in rows if r["act"]])
+        res.update({f"source_{s}": summarize([r for r in rows if r["source"] == s]) for s in sorted({r["source"] for r in rows})})
         if split == "test":
             res.update({f"camera_{c}": summarize([r for r in rows if r["camera"] == c]) for c in ("train", "held")})
         res.update({f"type_{t}": summarize([r for r in rows if r["type"] == t]) for t in sorted({r["type"] for r in rows})})

@@ -216,6 +216,8 @@ def instruction(goal, spec, split, rng, pos=None):
     template = bank[t][rng.integers(len(bank[t]))]
     fill = {}
     for k in ("a", "b", "c"):
+        if k == "b" and t == "in_zone":  # b is a zone index here, not an object: filled in below
+            continue
         if k in goal:
             fill[k] = refer(goal[k], spec, split, rng, pos)
             if fill[k] is None:

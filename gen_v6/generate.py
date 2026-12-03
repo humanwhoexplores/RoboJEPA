@@ -351,7 +351,13 @@ def main():
     ap.add_argument("--step2-lines", type=int, default=2)
     ap.add_argument("--no-stage2", dest="stage2", action="store_false", help="no tools family, drawer or lid")
     ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--any-mujoco", action="store_true", help="skip the MuJoCo version check")
     args = ap.parse_args()
+    import mujoco
+    if mujoco.__version__ != "3.3.0" and not args.any_mujoco:
+        # MuJoCo 3.3.7 silently breaks the arm (0 of 76,800 rollouts touched an object in the first v6 run).
+        raise SystemExit(f"gen_v6 is tested with MuJoCo 3.3.0, found {mujoco.__version__} (3.3.7 breaks the arm); "
+                         "pip install mujoco==3.3.0, or pass --any-mujoco")
 
     out = Path(args.out)
     for sub in ("trajs", "scenes", "steps", "videos"):

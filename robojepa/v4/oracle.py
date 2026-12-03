@@ -26,18 +26,22 @@ from robojepa.train import auc
 
 N_CAND = 64
 HELD_CAMERAS = ("held1", "held2")
+GPU_BYTES = float(os.environ.get("RJ_GPU_BYTES", 6e9))
 
 
 class V4Split:
     """int8 features (start frame + 64 final frames per scene) and the goal table. Features live on the
     GPU, or with on_gpu=False stay memory-mapped on disk (to leave GPU memory for a large text encoder)."""
 
-    def __init__(self, feat_dir, split, device, on_gpu=True):
+    def __init__(self, feat_dir, split, device, on_gpu=None):
         m = np.load(f"{feat_dir}/{split}_meta.npz")
         self.meta = {k: m[k] for k in m.files}
-        self.on_gpu = on_gpu
         path = f"{feat_dir}/{split}_z.npy"
         z = np.load(path, mmap_mode="r")
+        if on_gpu is None:  # large encoders (v6: DINOv2-L, V-JEPA) stream from disk
+            on_gpu = z.nbytes < GPU_BYTES
+        self.on_gpu = on_gpu
+        self.dim = z.shape[-1]
         if on_gpu:  # stream the file through one small buffer so RAM never holds the whole array
             self.z = torch.empty(z.shape, dtype=torch.int8, device=device)
             row, chunk = z[0].nbytes, 512
@@ -53,6 +57,11 @@ class V4Split:
             self.z = z
         self.s = torch.from_numpy(np.load(f"{feat_dir}/{split}_scale.npy")).to(device)
         self.scene, self.text, self.lab = self.meta["g_scene"], self.meta["g_text"], self.meta["g_lab"]
+        # v6 test_act: (goal, push) pairs whose action is held out for that goal type. In train and val they are
+        # no evidence either way: never sampled for training, and counted as failures in val.
+        self.mask = self.meta.get("g_mask")
+        if self.mask is not None and split in ("train", "val"):
+            self.lab = np.where(self.mask, 0, self.lab).astype(self.lab.dtype)
         self.strings = np.load(f"{feat_dir}/{split}_texts.npy") if os.path.exists(f"{feat_dir}/{split}_texts.npy") else None
         self.device = device
         self.name = split
@@ -142,8 +151,21 @@ def label_subset(sp, frac, seed=0):
     keep = np.zeros(n, bool)
     keep[np.random.default_rng([seed, 7]).permutation(n)[:max(1, round(frac * n))]] = True
     pool = np.flatnonzero(keep[sp.scene])
-    g, k = np.nonzero(sp.lab[pool])
+    lab = sp.lab[pool] if sp.mask is None else sp.lab[pool] * ~sp.mask[pool]
+    g, k = np.nonzero(lab)
     return (pool[g], k), pool
+
+
+def random_pushes(sp, g, rng):
+    """A random push per goal in g, redrawn where (goal, push) is test_act-masked (v6)."""
+    k = rng.integers(N_CAND, size=len(g))
+    if sp.mask is not None:
+        for _ in range(16):
+            bad = sp.mask[g, k]
+            if not bad.any():
+                break
+            k[bad] = rng.integers(N_CAND, size=int(bad.sum()))
+    return k
 
 
 def sample_batch(sp, pos, bs, rng, pool=None):
@@ -152,7 +174,7 @@ def sample_batch(sp, pos, bs, rng, pool=None):
     pi = rng.integers(len(pos[0]), size=bs // 2)
     pool = np.arange(len(sp.scene)) if pool is None else pool
     g = np.concatenate([pos[0][pi], pool[rng.integers(len(pool), size=bs - bs // 2)]])
-    k = np.concatenate([pos[1][pi], rng.integers(N_CAND, size=bs - bs // 2)])
+    k = np.concatenate([pos[1][pi], random_pushes(sp, g[bs // 2:], rng)])
     k[bs // 2:][rng.random(bs - bs // 2) < 1 / 16] = -1
     y = np.where(k >= 0, sp.lab[g, np.maximum(k, 0)], 0)
     return g, k, y
@@ -181,7 +203,8 @@ def evaluate(scores, sp, goals):
         lab = sp.lab[g]
         order = np.argsort(-sc)
         rule = sp.meta["g_rule"][g]
-        rows.append({"solvable": bool(lab.any()), "n_pos": int(lab.sum()), "top1": int(lab[order[0]]),
+        act = bool((lab.astype(bool) & sp.mask[g]).any()) if sp.mask is not None else False
+        rows.append({"act": act, "solvable": bool(lab.any()), "n_pos": int(lab.sum()), "top1": int(lab[order[0]]),
                      "top3": int(lab[order[:3]].any()), "random": float(lab.mean()),
                      "rule": float(lab[rule]) if rule >= 0 else float(lab.mean()),
                      "type": str(sp.meta["g_type"][g]), "source": str(sp.meta["g_source"][g]),
@@ -221,11 +244,12 @@ def main():
     dev = "cuda"
     text = (PooledText(a.features, dev) if a.text == "pooled" else
             CachedText(a.text_cache, dev) if a.text_cache else TokenText(a.text_model, dev))
-    on_gpu = not a.features_on_disk
+    on_gpu = False if a.features_on_disk else None
     train, val = V4Split(a.features, "train", dev, on_gpu), V4Split(a.features, "val", dev, on_gpu)
     pos, pool = label_subset(train, a.scene_frac)
     val_goals = np.flatnonzero(val.meta["g_eval"])
-    model = (Scorer(layers=a.layers) if a.text == "pooled" else TokenScorer(text.dim, layers=a.layers, two_frame=a.two_frame)).to(dev)
+    model = (Scorer(layers=a.layers) if a.text == "pooled" else
+             TokenScorer(text.dim, layers=a.layers, two_frame=a.two_frame, feat_dim=train.dim)).to(dev)
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=0.05)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=a.steps, pct_start=0.05)
     os.makedirs(a.out, exist_ok=True)
@@ -277,7 +301,9 @@ def main():
         res = {"all": summarize(rows)}
         if split == "test":
             res.update({f"camera_{c}": summarize([r for r in rows if r["camera"] == c]) for c in ("train", "held")})
-        res.update({f"source_{s}": summarize([r for r in rows if r["source"] == s]) for s in ("v3_focus", "open")})
+        res.update({f"source_{s}": summarize([r for r in rows if r["source"] == s]) for s in sorted({r["source"] for r in rows})})
+        if any(r["act"] for r in rows):
+            res["act_heldout"] = summarize([r for r in rows if r["act"]])
         res.update({f"type_{t}": summarize([r for r in rows if r["type"] == t]) for t in sorted({r["type"] for r in rows})})
         results[split] = res
         del sp

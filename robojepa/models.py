@@ -18,17 +18,18 @@ def _mlp(i, d, o):
 class Predictor(nn.Module):
     """z_t (B,256,384) + push a_t (B,4) -> z_{t+1}. Residual prediction over patch tokens."""
 
-    def __init__(self, d=256, layers=6, heads=8):
+    def __init__(self, d=256, layers=6, heads=8, feat_dim=FEAT_DIM, act_dim=ACT_DIM, act_scale=ACT_SCALE):
         super().__init__()
-        self.inp = nn.Linear(FEAT_DIM, d)
+        self.inp = nn.Linear(feat_dim, d)
         self.pos = nn.Parameter(torch.randn(1, N_TOK, d) * 0.02)
-        self.act = _mlp(ACT_DIM, d, d)
+        self.act = _mlp(act_dim, d, d)
+        self.act_scale = act_scale  # v6: action vectors are standardized already (1.0)
         self.body = _encoder(d, layers, heads)
-        self.out = nn.Sequential(nn.LayerNorm(d), nn.Linear(d, FEAT_DIM))
+        self.out = nn.Sequential(nn.LayerNorm(d), nn.Linear(d, feat_dim))
         nn.init.zeros_(self.out[1].weight), nn.init.zeros_(self.out[1].bias)
 
     def forward(self, z, a):
-        a = self.act(a * ACT_SCALE).unsqueeze(1)
+        a = self.act(a * self.act_scale).unsqueeze(1)
         h = self.inp(z) + self.pos + a  # action added to every patch token
         h = self.body(torch.cat([a, h], 1))[:, 1:]  # plus a separate action token
         return z + self.out(h)
@@ -118,11 +119,13 @@ class DirectTokenClassifier(nn.Module):
     """Start patch tokens + one push + instruction TOKEN sequence -> success logit (no future prediction).
     The token-text counterpart of DirectClassifier, with the same text pathway as TokenScorer."""
 
-    def __init__(self, text_dim=TEXT_DIM, d=256, layers=10, heads=8, max_text=64, dropout=0.0, token_drop=0.0):
+    def __init__(self, text_dim=TEXT_DIM, d=256, layers=10, heads=8, max_text=64, dropout=0.0, token_drop=0.0,
+                 feat_dim=FEAT_DIM, act_dim=ACT_DIM, act_scale=ACT_SCALE):
         super().__init__()
-        self.inp = nn.Linear(FEAT_DIM, d)
+        self.inp = nn.Linear(feat_dim, d)
         self.pos = nn.Parameter(torch.randn(1, N_TOK, d) * 0.02)
-        self.act = _mlp(ACT_DIM, d, d)
+        self.act = _mlp(act_dim, d, d)
+        self.act_scale = act_scale
         self.txt = nn.Linear(text_dim, d)
         self.txt_pos = nn.Parameter(torch.randn(1, max_text, d) * 0.02)
         self.cls = nn.Parameter(torch.randn(1, 1, d) * 0.02)
@@ -132,7 +135,7 @@ class DirectTokenClassifier(nn.Module):
 
     def forward(self, z, a, text, text_pad):
         B, L = text_pad.shape
-        a = self.act(a * ACT_SCALE).unsqueeze(1)
+        a = self.act(a * self.act_scale).unsqueeze(1)
         h = torch.cat([self.cls.expand(B, -1, -1), a, self.txt(text) + self.txt_pos[:, :L], self.inp(z) + self.pos], 1)
         img_pad = text_pad.new_zeros(B, N_TOK)
         if self.training and self.token_drop > 0:

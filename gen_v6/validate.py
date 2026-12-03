@@ -277,6 +277,9 @@ def main():
         rows = [np.concatenate(tiles[k:k + 2], 1) for k in range(0, len(tiles) - len(tiles) % 2, 2)]
         Image.fromarray(np.concatenate(rows, 0)).save(root / "contact_sheet.png")
 
+    if report["share_touched"] < 0.5:  # the MuJoCo 3.3.7 run: the arm never reached anything, labels all 0
+        errors.append(f"only {report['share_touched']:.0%} of rollouts touched an object (expect ~90%): "
+                      "the arm is not following its commands; check the MuJoCo version (3.3.0 works, 3.3.7 does not)")
     report["errors"] = errors
     report["passed"] = not errors
     (root / "validation_report.json").write_text(json.dumps(report, indent=2, default=lambda o: o if not isinstance(o, np.integer) else int(o)))
