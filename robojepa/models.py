@@ -142,3 +142,27 @@ class DirectTokenClassifier(nn.Module):
             img_pad = torch.rand(B, N_TOK, device=z.device) < self.token_drop
         pad = torch.cat([text_pad.new_zeros(B, 2), text_pad, img_pad], 1)
         return self.head(self.body(h, src_key_padding_mask=pad)[:, 0]).squeeze(-1)
+
+
+class DirectChainClassifier(DirectTokenClassifier):
+    """DirectTokenClassifier for plans of one or two actions (v6 chains): a second action token after the first,
+    with learned step embeddings; a single action gets a learned "no second action" token in that slot."""
+
+    def __init__(self, *args, **kw):
+        super().__init__(*args, **kw)
+        d = self.cls.shape[-1]
+        self.step = nn.Parameter(torch.randn(1, 2, d) * 0.02)
+        self.none = nn.Parameter(torch.randn(1, 1, d) * 0.02)
+
+    def forward(self, z, a1, a2, has2, text, text_pad):
+        """a1, a2 (B, act_dim); has2 (B,) bool: the plan has a second action (a2 is ignored where False)."""
+        B, L = text_pad.shape
+        t1 = self.act(a1 * self.act_scale).unsqueeze(1) + self.step[:, :1]
+        t2 = torch.where(has2.view(B, 1, 1), self.act(a2 * self.act_scale).unsqueeze(1), self.none.expand(B, -1, -1))
+        h = torch.cat([self.cls.expand(B, -1, -1), t1, t2 + self.step[:, 1:], self.txt(text) + self.txt_pos[:, :L],
+                       self.inp(z) + self.pos], 1)
+        img_pad = text_pad.new_zeros(B, N_TOK)
+        if self.training and self.token_drop > 0:
+            img_pad = torch.rand(B, N_TOK, device=z.device) < self.token_drop
+        pad = torch.cat([text_pad.new_zeros(B, 3), text_pad, img_pad], 1)
+        return self.head(self.body(h, src_key_padding_mask=pad)[:, 0]).squeeze(-1)

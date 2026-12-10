@@ -229,3 +229,11 @@ features_v5/
 features_rj/
 runs_v5/
 runs_rj/
+features_v6/
+features_v7/
+features_v7x/
+runs_v6/
+runs_v7/
+runs_v7b/
+runs_v7x/
+MUJOCO_LOG.TXT

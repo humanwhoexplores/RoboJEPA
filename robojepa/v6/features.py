@@ -11,6 +11,7 @@ Encoders (--encoder), all 256 tokens per frame:
   dinov2_l    facebook/dinov2-large, 224 px              304M, D 1024
   vjepa2_l    facebook/vjepa2-vitl-fpc64-256, 256 px     300M, D 1024  (the frame repeated for one 2-frame tubelet)
   vjepa21_g   V-JEPA 2.1 ViT-G/384 (RoboJEPA's), 256 px  1.8B, D 1664  (robojepa.v5.rj_cache.load_encoder)
+  dinov3_b    facebook/dinov3-vitb16-pretrain-lvd1689m, 256 px  86M, D 768  (v7 only; gated on Hugging Face)
 Every encoder's tokens are standardized per channel (train statistics) before int8 quantization, so no encoder
 loses resolution to a few large-offset channels (V-JEPA has |mean| up to ~8 against a median std of ~0.4).
 
@@ -49,6 +50,12 @@ class Encoder:
             from transformers import AutoModel
             hf = {"dinov2_s": "facebook/dinov2-small", "dinov2_l": "facebook/dinov2-large"}[name]
             self.model, self.size = AutoModel.from_pretrained(hf, dtype=torch.float16).to(device).eval(), 224
+        elif name.startswith("dinov3"):  # gated on Hugging Face: needs an accepted license and `hf auth login`
+            from transformers import AutoModel
+            hf = {"dinov3_s": "facebook/dinov3-vits16-pretrain-lvd1689m",
+                  "dinov3_b": "facebook/dinov3-vitb16-pretrain-lvd1689m"}[name]
+            self.model, self.size = AutoModel.from_pretrained(hf, dtype=torch.float16).to(device).eval(), 256
+            self.skip = 1 + self.model.config.num_register_tokens  # CLS + registers before the 16x16 patches
         elif name == "vjepa2_l":
             from transformers import VJEPA2Model
             self.model = VJEPA2Model.from_pretrained("facebook/vjepa2-vitl-fpc64-256", dtype=torch.float16).to(device).eval()
@@ -72,6 +79,8 @@ class Encoder:
             x = (x - self.mean) / self.std
             if self.name.startswith("dinov2"):
                 h = self.model(pixel_values=x.half()).last_hidden_state[:, 1:]
+            elif self.name.startswith("dinov3"):
+                h = self.model(pixel_values=x.half()).last_hidden_state[:, self.skip:]
             elif self.name == "vjepa2_l":
                 h = self.model(pixel_values_videos=x.half().unsqueeze(1).expand(-1, 2, -1, -1, -1)).last_hidden_state
             else:
@@ -227,7 +236,13 @@ def encode(data, meta, out, name, device, limit=None):
         codes = np.lib.format.open_memmap(f"{out}/{split}_z.npy", "w+", np.int8, (len(sids) * (N_CAND + 1), 256, z0.shape[-1]))
         scales = np.zeros((len(sids) * (N_CAND + 1), 256), np.float16)
         with ThreadPoolExecutor(4) as pool:
-            for i, imgs in enumerate(pool.map(lambda s: load_frames(data, s), sids)):
+            # bounded prefetch: pool.map would queue every scene at once, and with a slow (large) encoder the
+            # decoded frames (~13 MB per scene) pile up in RAM until the process is OOM-killed
+            ahead = [pool.submit(load_frames, data, s) for s in sids[:8]]
+            for i in range(len(sids)):
+                imgs = ahead.pop(0).result()
+                if i + 8 < len(sids):
+                    ahead.append(pool.submit(load_frames, data, sids[i + 8]))
                 q, s = quantize((enc(imgs) - mu) / sd)
                 rows = slice(i * (N_CAND + 1), (i + 1) * (N_CAND + 1))
                 codes[rows], scales[rows] = q, s

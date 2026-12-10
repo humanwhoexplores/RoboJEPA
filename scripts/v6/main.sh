@@ -20,6 +20,13 @@ run() {  # name module args...   (needs $F and $O set)
   $PY -m "${@:2}" --features $F --out $O/$1 >> $O/$1.log 2>&1
   echo "=== $E/$1 exit $? $(date +%T)"; grep -E "^[a-z_]+ / all " $O/$1.log
 }
+f=0.25  # data efficiency: labels from 25% of training scenes; the predictor keeps all (unlabeled) scenes
+de_runs() {  # needs $E $F $O
+  run de${f}_oracle robojepa.v4.oracle $T5 --scene_frac $f
+  run de${f}_ft robojepa.v4.pilot --model scorer_ft --two_frame --scorer $O/de${f}_oracle/scorer.pt --predictor $O/pred/model.pt --scene_frac $f --steps 5000 --eval_every 500
+  run de${f}_direct robojepa.v4.pilot --model direct --scorer $O/oracle2/scorer.pt --two_frame --scene_frac $f
+  run de${f}_direct_reg robojepa.v4.pilot --model direct --scorer $O/oracle2/scorer.pt --two_frame --scene_frac $f --dropout 0.1 --token_drop 0.25 --wd 0.1
+}
 T5="--text tokens --text_model google-t5/t5-base --layers 4 --two_frame"
 for E in $ENCODERS; do
   F=features_v6/$E; O=$R/$E; mkdir -p $O
@@ -33,12 +40,8 @@ for E in $ENCODERS; do
   run direct robojepa.v4.pilot --model direct --scorer $O/oracle2/scorer.pt --two_frame
   run direct_reg robojepa.v4.pilot --model direct --scorer $O/oracle2/scorer.pt --two_frame --dropout 0.1 --token_drop 0.25 --wd 0.1
 done
-f=0.25  # data efficiency: labels from 25% of training scenes; the predictor keeps all (unlabeled) scenes
 for E in $ENCODERS; do
   F=features_v6/$E; O=$R/$E
-  run de${f}_oracle robojepa.v4.oracle $T5 --scene_frac $f
-  run de${f}_ft robojepa.v4.pilot --model scorer_ft --two_frame --scorer $O/de${f}_oracle/scorer.pt --predictor $O/pred/model.pt --scene_frac $f --steps 5000 --eval_every 500
-  run de${f}_direct robojepa.v4.pilot --model direct --scorer $O/oracle2/scorer.pt --two_frame --scene_frac $f
-  run de${f}_direct_reg robojepa.v4.pilot --model direct --scorer $O/oracle2/scorer.pt --two_frame --scene_frac $f --dropout 0.1 --token_drop 0.25 --wd 0.1
+  de_runs
 done
 echo "=== all done $(date +%T)"
