@@ -1,0 +1,77 @@
+{
+ "lid": {
+  "text": "the cube should end up in the lidded box",
+  "kind": "lid",
+  "scene": "v7s11_00017",
+  "a1": null,
+  "n_pos": 8,
+  "n_pos_single": 4,
+  "acts": [
+   "lid",
+   "drop"
+  ],
+  "family": "tools",
+  "n_plans": 32,
+  "n_single": 32
+ },
+ "drawer": {
+  "text": "the can should end up in the drawer",
+  "kind": "drawer",
+  "scene": "v7s11_00503",
+  "a1": null,
+  "n_pos": 10,
+  "n_pos_single": 0,
+  "acts": [
+   "drawer",
+   "drop"
+  ],
+  "family": "tools",
+  "n_plans": 32,
+  "n_single": 32
+ },
+ "tower": {
+  "text": "get the can onto the bar, then put the milk carton on top of the can",
+  "kind": "tower",
+  "scene": "v7s11_00019",
+  "a1": null,
+  "n_pos": 2,
+  "n_pos_single": 0,
+  "acts": [
+   "place",
+   "stack"
+  ],
+  "family": "containers",
+  "n_plans": 32,
+  "n_single": 32
+ },
+ "clear": {
+  "text": "stack the cereal box on the cylinder",
+  "kind": "clear",
+  "scene": "v7s11_00002",
+  "a1": null,
+  "n_pos": 23,
+  "n_pos_single": 1,
+  "acts": [
+   "unstack",
+   "stack"
+  ],
+  "family": "stacking",
+  "n_plans": 32,
+  "n_single": 32
+ },
+ "compound": {
+  "text": "first move the can to the blue area, then get the lemon into the red zone",
+  "kind": "compound",
+  "scene": "v7s11_00011",
+  "a1": null,
+  "n_pos": 3,
+  "n_pos_single": 0,
+  "acts": [
+   "place",
+   "drop"
+  ],
+  "family": "tools",
+  "n_plans": 32,
+  "n_single": 32
+ }
+}

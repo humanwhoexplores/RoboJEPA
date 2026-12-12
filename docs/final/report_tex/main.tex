@@ -1,0 +1,280 @@
+%----------------------------------------------------------------------------------------
+%	PACKAGES AND DOCUMENT CONFIGURATIONS
+%----------------------------------------------------------------------------------------
+
+\documentclass[12pt]{article}
+
+% Adjusting margins to personal my need
+\addtolength{\oddsidemargin}{-.5in}
+\addtolength{\evensidemargin}{-.5in}
+\addtolength{\textwidth}{1in}
+\addtolength{\topmargin}{-.5in}
+\addtolength{\textheight}{1in}
+
+% Graphics
+\usepackage{graphicx}
+\graphicspath{{figures/}}
+
+% Math
+\usepackage{amssymb}
+\usepackage{amsmath} % Required for some math elements
+
+% Other
+\usepackage{algorithmic}
+\usepackage{array}
+\usepackage[caption=false,font=footnotesize]{subfig}
+\usepackage{lipsum}
+\usepackage{hyperref}
+
+% Added for this report
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,calc}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[compact]{titlesec}
+\usepackage[section,above]{placeins} % keep figures and tables inside their own section
+\usepackage{float}
+\usepackage{flafter} % a float never appears before the text that introduces it
+\definecolor{jepa}{HTML}{2A78D6}
+\definecolor{direct}{HTML}{EB6834}
+\definecolor{frozen}{HTML}{8F8E87}
+\definecolor{action}{HTML}{D9902B}
+\definecolor{instr}{HTML}{8A63C9}
+\definecolor{lossred}{HTML}{D23B3B}
+\hypersetup{colorlinks=true,linkcolor=black,citecolor=jepa,urlcolor=jepa}
+
+%----------------------------------------------------------------------------------------
+%	MAIN PART
+%----------------------------------------------------------------------------------------
+\begin{document}
+
+\title{Imagine, Then Choose: A JEPA Latent World Model for Language-Guided Robot Action Selection}
+\author{Wasiq Malik, Krishan Chopra, Mohit Krishna}
+\date{December 11, 2026}
+\maketitle
+
+\begin{abstract}
+A robot following an instruction such as \emph{``first move the can to the blue area, then get the lemon into the red zone''} must choose an action whose consequences satisfy it. We test whether imagining those consequences first helps. Our JEPA-style world model rolls the scene's frozen DINOv2 latent forward one action at a time and scores the predicted end state against the instruction; a matched direct classifier baseline predicts nothing. On a new simulated dataset of 958 MuJoCo scenes with a Franka Panda arm, where every decision offers 64 fully simulated candidates (half of them two-step plans), the JEPA picks a working candidate more often than the baseline on the scene-based test sets (.64 vs .56, $p<.001$), for both one-step (.60 vs .53) and two-step instructions (.70 vs .61). Only the JEPA uses the scene: given another scene's image it drops to .21, while the baseline is unchanged.
+\end{abstract}
+
+
+%========================================================================================
+\section{Introduction}
+%========================================================================================
+
+Most language-conditioned manipulation systems map an image and an instruction directly to an action, or to a score for one~\cite{shridhar2021cliport,zitkovich2023rt2,kim2024openvla}. Model-based control instead predicts what each candidate action would do and picks the one whose outcome matches the goal~\cite{ha2018world}. Joint-Embedding Predictive Architectures (JEPAs)~\cite{lecun2022path} make this prediction in a learned latent space rather than in pixels, and latent world models on frozen self-supervised features can already plan towards goal images~\cite{zhou2024dinowm,assran2025vjepa2}. Whether imagining outcomes actually helps to \emph{choose} actions from language has rarely been tested under matched conditions. It should matter most when effects depend on the scene and when actions are chained.
+
+In this project we ask that question directly. A robot must choose among 64 candidate actions, half of them two-step plans. We compare a JEPA-style latent world model, which imagines the outcome of each candidate before judging it, with a direct classifier that judges the candidate without imagining anything. Both use the same frozen foundation encoders, the same inputs and training data, and a matched number of trained parameters, so any difference comes from prediction itself.
+
+\paragraph{Contributions.} (1) A JEPA-based latent world model for selecting language-specified robot actions, compared with a direct classifier that shares its encoders, inputs, data and parameter budget. (2) A simulated dataset in which every decision mixes single actions and two-step plans, all executed and labelled. (3) Results showing that the world model leads on scene-based test sets for one- and two-step instructions, and that it is the only one of the two that uses the scene.
+
+
+%========================================================================================
+\section{Related Works}
+%========================================================================================
+
+I-JEPA~\cite{assran2023ijepa} and V-JEPA~\cite{bardes2024vjepa} learn representations by predicting in latent space~\cite{lecun2022path}. V-JEPA~2~\cite{assran2025vjepa2} adds an action-conditioned predictor trained on robot data and plans towards goal-image embeddings, and DINO-WM~\cite{zhou2024dinowm} learns latent dynamics on frozen DINOv2 features; our goals are given in language instead, so we add a learned scorer. Language-conditioned policies such as CLIPort~\cite{shridhar2021cliport}, RT-2~\cite{zitkovich2023rt2} and OpenVLA~\cite{kim2024openvla} choose actions without modelling their consequences. Our direct classifier is a small, controlled stand-in for this family.
+
+
+%========================================================================================
+\section{Method}
+\label{S:1}
+%========================================================================================
+
+\subsection{Task}
+A robot sees a start image $I_0$ and receives an instruction $\ell$. A proposal policy offers candidates $\mathcal{C}$, each a single action $c=(a_1)$ or a two-step plan $c=(a_1,a_2)$, and the robot must pick one whose outcome satisfies $\ell$. A method scores every candidate and selects
+\begin{equation}
+\label{eq:select}
+c^\star=\arg\max_{c\in\mathcal{C}}\; \mathrm{score}(I_0,\ell,c).
+\end{equation}
+The right choice depends on the scene and, for plans, on how two actions compose.
+
+\subsection{JEPA world model: imagine, then choose}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig_method.pdf}
+\caption{Our two models, scoring the two-step candidate ``place the can, then drop the lemon''. (a) The JEPA rolls the frozen DINOv2 latent forward one action at a time; its predictor is trained on the true features of the simulated frames (MSE) and its scorer on the success label (BCE). (b) The direct classifier never sees future frames and gets one label per candidate. At test time both score all 64 candidates from the start frame alone.}
+\label{fig:method}
+\end{figure}
+
+A JEPA~\cite{lecun2022path,assran2023ijepa} learns by predicting the \emph{representation} of a missing or future part of the input, instead of reconstructing its pixels. As a world model, a frozen encoder $E$ embeds each observation, $z_t=E(x_t)$, and an action-conditioned predictor learns to map $(z_t,a_t)$ to the embedding of the next observation. With a pretrained encoder only the predictor has to be learned~\cite{zhou2024dinowm,assran2025vjepa2}.
+
+We use such a model to solve Eq.~\eqref{eq:select} in two stages (Fig.~\ref{fig:method}a). To \emph{imagine}, the predictor $f_\theta$ rolls the start latent forward through each candidate, feeding its own prediction back in for two-step plans:
+\begin{equation}
+\label{eq:rollout}
+\hat z_{1} = z_0 + f_\theta(z_0, a_1), \qquad \hat z_{2} = \hat z_{1} + f_\theta(\hat z_{1}, a_2).
+\end{equation}
+To \emph{choose}, a scorer $s_\phi$ reads the start latent, the predicted end latent and the instruction and estimates the probability that the instruction is satisfied, $\mathrm{score}_{\text{JEPA}}=s_\phi(z_0,\hat z_{|c|},\ell)$. Applied to the \emph{true} end latent, the same scorer gives an \emph{oracle}: what the JEPA would reach with a perfect predictor.
+
+\subsection{Baseline: direct classifier}
+To isolate the value of prediction, the direct classifier $g_\psi$ receives the same start latent, actions and instruction and outputs the success probability directly, $\mathrm{score}_{\text{direct}}=g_\psi(z_0,a_1,a_2,\ell)$, without predicting anything (Fig.~\ref{fig:method}b).
+
+
+%========================================================================================
+\section{Implementation Details}
+%========================================================================================
+
+\subsection{Expanded dataset}
+\label{S:data}
+We started from the single-cube set of our midterm (400 scenes, one push action, four targets) and expanded it over several iterations to almost 1,000 scenes, adding scene families, objects, actions, two-step goals and test splits, to make the evaluation more robust and valid. No existing benchmark offers many fully simulated alternatives per decision with single actions and two-step plans in one pool.
+
+\begin{figure}[!t]
+\centering
+\setlength{\tabcolsep}{1pt}
+\begin{tabular}{cccccc}
+\includegraphics[width=.158\linewidth]{fam_blocks_0.jpg} &
+\includegraphics[width=.158\linewidth]{fam_containers_0.jpg} &
+\includegraphics[width=.158\linewidth]{fam_stacking_0.jpg} &
+\includegraphics[width=.158\linewidth]{fam_rolling_0.jpg} &
+\includegraphics[width=.158\linewidth]{fam_chain_0.jpg} &
+\includegraphics[width=.158\linewidth]{fam_tools_0.jpg} \\
+\small blocks & \small containers & \small stacking & \small rolling & \small chain & \small tools
+\end{tabular}\\[6pt]
+\begin{tikzpicture}[font=\footnotesize, >={Stealth[length=2mm]}]
+\node[inner sep=0] (a) at (0,0) {\includegraphics[width=.2\linewidth]{drawer_start.jpg}};
+\node[inner sep=0, right=9mm of a] (b) {\includegraphics[width=.2\linewidth]{drawer_mid.jpg}};
+\node[inner sep=0, right=9mm of b] (c) {\includegraphics[width=.2\linewidth]{drawer_final.jpg}};
+\draw[->, thick] (a) -- (b); \draw[->, thick] (b) -- (c);
+\node[below=1mm of a] {start (drawer closed)}; \node[below=1mm of b] {action 1: open drawer}; \node[below=1mm of c] {action 2: drop the can in};
+\node[above=1mm of b] {\emph{``the can should end up in the drawer''}};
+\end{tikzpicture}
+\caption{Top: the six scene families, as seen by the models ($224\times224$). Bottom: a two-step instruction executed end to end in simulation by a successful candidate plan. Every one of the 64 candidates of every decision is simulated like this and labelled on its final state; the models see only the start frame.}
+\label{fig:families}
+\end{figure}
+
+\paragraph{Scenes.} Scenes are simulated in MuJoCo~3.3~\cite{todorov2012mujoco} with robosuite~\cite{zhu2020robosuite} and a Franka Panda arm, in six families (Fig.~\ref{fig:families}). A scene usually holds 3--6 objects (2--10, plus dominoes): seven block shapes, balls and household items (can, bottle, milk carton, cereal box, bread, lemon, hammer), among coloured zones and fixtures such as trays, a ramp, a drawer cabinet or a lidded box. Each object's mass, friction and restitution are randomised and hidden from the models; in 22\% of scenes two objects look alike and differ only in mass or friction.
+
+\begin{table}[!b]
+\centering\small
+\begin{tabular}{@{}l r r r r r@{}}
+\toprule
+Split & Scenes & Decisions & Solvable & Solvable two-step & Simulated candidates \\
+\midrule
+Training & 706 & 2,824 & 1,870 & 617 & 180,736 \\
+Validation & 42 & 168 & 128 & 49 & 10,752 \\
+Test (seven sets) & 210 & 840 & 605 & 207 & 53,760 \\
+\midrule
+Total & 958 & 3,832 & 2,603 & 873 & 245,248 \\
+\bottomrule
+\end{tabular}
+\caption{Dataset splits. Each decision is one start image, one instruction and 64 simulated candidates.}
+\label{tab:splits}
+\end{table}
+
+\paragraph{Actions.} The arm executes 14 scripted, parameterised actions: push, pull, sweep, poke, topple, place, drop, stack, unstack, twist, stand up, open/close drawer, open/close lid, and toss. An action is a 27-dimensional vector: a one-hot type and 13 continuous parameters (grasp and release point, angle, gripper opening, speed).
+
+\paragraph{Instructions.} A rule-based checker evaluates 22 one-step goal types on the final state (e.g.\ \emph{in a zone}, \emph{next to}, \emph{between}, \emph{on top of}, \emph{inside}, \emph{rotated}) and five two-step kinds that no single action can achieve: compounds (``first A, then B''), towers, clear-then-stack, open-drawer-then-put-in and open-lid-then-put-in (Fig.~\ref{fig:families}, bottom). Single actions solve only 0.3\% of two-step instructions, so for those a model must pick a plan.
+
+
+\paragraph{Candidate pool.} Each scene has four decisions, and every decision has exactly 32 single actions and 32 two-step plans (4 first actions $\times$ 8 second actions), so neither method is favoured by the pool's composition. \emph{Aimed} candidates are built to reach the instruction's target with 3\,cm of noise, imitating a reasonable proposal policy; \emph{random} candidates ignore the instruction. All 64 are executed and labelled.
+
+\paragraph{Splits.} Table~\ref{tab:splits} summarises the splits; no scene appears in two of them. A decision is \emph{solvable} if at least one candidate works, and only solvable decisions are scored. The test split has seven sets of 22--42 scenes: one \emph{in distribution}, four that change the scene: \emph{new objects} (unseen shape--colour pairs), \emph{new physics} (an object with extreme mass or friction), \emph{new scene family} (a container at the foot of the ramp) and \emph{new positions} (an object starting in an unseen table region). and two that change the input: \emph{new phrasings} (unseen words and sentence forms) and a \emph{new camera} angle.
+
+
+\subsection{Architectures and training}
+
+\begin{table}[!hb]
+\centering\footnotesize\setlength{\tabcolsep}{4pt}
+\resizebox{\linewidth}{!}{\begin{tabular}{@{}l l l l l r@{}}
+\toprule
+Network & Input tokens & Layers $\times$ width & Output & Loss & Params \\
+\midrule
+\multicolumn{6}{@{}l}{\textit{Frozen encoders (shared)}}\\
+\quad DINOv2-S~\cite{oquab2024dinov2} & $224\times224$ image & ViT-S/14 & $256\times384$ patch features & -- & 22M \\
+\quad T5-base encoder~\cite{raffel2020t5} & instruction & $12 \times 768$ & $\le$64 tokens of 768 & -- & 110M \\
+\midrule
+\multicolumn{6}{@{}l}{\textit{JEPA world model (ours), 8.61M trained}}\\
+\quad Predictor $f_\theta$ & action, 256 patches & $6 \times 256$ & change of every patch & MSE & 5.07M \\
+\quad Scorer $s_\phi$ & read-out, instruction, $z_0$, $\hat z_T$ & $4 \times 256$ & $p(\text{success})$ & BCE & 3.54M \\
+\midrule
+\multicolumn{6}{@{}l}{\textit{Direct classifier (baseline), 8.35M trained}}\\
+\quad Classifier $g_\psi$ & read-out, $a_1$, $a_2$, instruction, $z_0$ & $10 \times 256$ & $p(\text{success})$ & BCE & 8.35M \\
+\bottomrule
+\end{tabular}}
+\caption{Architectures. All trained networks are transformers with 8 heads; inputs are projected to width 256.}
+\label{tab:arch}
+\end{table}
+
+\paragraph{Predictor.} The action token is also added to every patch token, and the predictor outputs the change of every patch (Eq.~\ref{eq:rollout}). It is trained without labels to regress the simulator's true next-frame features, including full two-step rollouts from its own prediction so that it is exposed to its own errors, as at test time.
+
+\paragraph{Scorer and direct classifier.} Both are trained with binary cross-entropy on the same labelled examples. The scorer is first trained on true end latents and then fine-tuned for 5k steps on the frozen predictor's outputs, so it learns to judge imperfect predictions. The direct classifier uses a ``no second action'' token for single actions.
+
+\paragraph{Optimisation and evaluation.} All networks use AdamW, a one-cycle schedule, weight decay 0.05 and bf16: 20k steps at learning rate $3\times10^{-4}$ with batch size 256 (64 for the predictor), and 5k steps at $10^{-4}$ for scorer fine-tuning, keeping the best validation checkpoint. The metric is \emph{selection success}, the fraction of solvable decisions whose top-ranked candidate works. Results are the mean of two seeds (each retraining all networks), compared per decision with a paired Wilcoxon test, on one AMD RX 9070 XT (16\,GB).
+
+
+%========================================================================================
+\section{Results}
+\label{S:results}
+%========================================================================================
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{4.5pt}
+\input{tables/tab_main}
+\caption{Selection success of the direct classifier and our JEPA (mean of two seeds). The better of each pair is in bold; $^*$ marks a significant difference ($p<.05$, paired Wilcoxon). Oracle: the JEPA's scorer on true end states. \emph{All scene tests} pools all 451 decisions of the in-distribution and the four scene-change sets.}
+\label{tab:main}
+\end{table}
+
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=.86\linewidth]{fig_main.pdf}
+\caption{Selection success per test set (all instructions). Green: oracle; dotted: random pick; $^*$: JEPA significantly ahead ($p<.05$).}
+\label{fig:main}
+\end{figure}
+
+Table~\ref{tab:main} gives the full comparison and Fig.~\ref{fig:main} shows it per test set.
+
+\paragraph{Overall.} On validation the JEPA scores .62 and the direct classifier .56. On all scene tests, the JEPA picks a working candidate in 64\% of decisions against 56\% ($p<.001$), and both seeds agree. Over all seven test sets the lead is .60 vs .55 ($p=.022$).
+
+\paragraph{By test set.} The JEPA is ahead on every set that changes the scene, by .04 to .16, but only \emph{new scene family} is significant on its own (.68 vs .52). In distribution it leads .63 to .58 ($p=.288$). It does not lead when the input itself changes. With \emph{new phrasings} the two tie at .48 and even the oracle reaches only .52, so language understanding is the limit there. With a \emph{new camera} the JEPA drops to .47 against .57 ($p=.064$) while its oracle stays at .75, which points to the predictor, trained from a single viewpoint.
+
+\paragraph{One-step and two-step instructions.} On all scene tests the JEPA leads on one-step (.60 vs .53, $p=.003$) and two-step instructions (.70 vs .61, $p=.025$). We expected a larger lead on two-step plans, where the predictor composes the two actions explicitly, but the two leads are the same size (+.08). Among two-step kinds the lead comes mainly from compound instructions (.64 vs .54 over all test sets, $p=.034$).
+
+\subsection{Analysis of the results}
+\label{S:disc}
+
+
+\paragraph{Which frozen encoder?} Instead of large pretrained robot world models, too costly for our compute, we compared four frozen encoders they build on (Fig.~\ref{fig:enc}; earlier, smaller setting): DINOv2-S, DINOv3 ViT-B~\cite{simeoni2025dinov3}, and the video JEPAs V-JEPA~2 ViT-L~\cite{assran2025vjepa2} and V-JEPA~2.1 ViT-G. The JEPA leads clearly with DINOv2-S (+.12) and V-JEPA~2.1 ViT-G (+.13, both $p<.001$), but not significantly with DINOv3 (+.05) or V-JEPA~2 ViT-L (+.02). A larger or video-pretrained encoder does not help by itself, so we use the 22M DINOv2-S throughout.
+
+\paragraph{The JEPA uses the scene; the direct classifier takes a shortcut.} Aimed candidates are built for their instruction, so a model can score well by recognising which \emph{actions} suit it (``open drawer, then drop'' for a drawer instruction) without looking at the scene. Replacing each start image with one from another scene shows who does this (Fig.~\ref{fig:shortcut}): the JEPA falls from .64 to .21, below random, while the direct classifier is unchanged (.56 vs .57), so it relies on the actions alone. When we rank all 256 candidates of a scene together, so that plans aimed at its other instructions compete, this shortcut fails: the direct classifier drops to .40 while the JEPA, which combines the scene with the action, holds .54 and leads on each of the five scene tests. This also explains why the direct classifier looks competitive in Table~\ref{tab:main}.
+
+
+
+\begin{figure}[!htb]
+\centering
+\subfloat[Frozen image encoder (earlier setting: 348 training scenes, one seed).\label{fig:enc}]{\includegraphics[width=.36\linewidth]{fig_encoders.pdf}}\hspace{.06\linewidth}
+\subfloat[Correct start image vs.\ another scene's image, with the standard 64 or all 256 candidates of the scene.\label{fig:shortcut}]{\includegraphics[width=.36\linewidth]{fig_shortcut.pdf}}
+\caption{Direct classifier vs.\ our JEPA on all scene tests. $^*$: JEPA significantly ahead ($p<.05$).}
+\label{fig:disc}
+\end{figure}
+
+%========================================================================================
+\section{Conclusion}
+%========================================================================================
+
+Imagining each candidate's outcome in frozen DINOv2 feature space before scoring it lets our JEPA world model select working actions more reliably than a direct classifier with the same inputs, encoders and parameter budget: .64 vs .56 on all scene tests, with similar leads on one-step and two-step instructions. The clearest difference is \emph{how} the two decide. The JEPA's choice depends on the scene and collapses with another scene's image, while the direct classifier mostly recognises which actions suit an instruction. Its weak points, a new camera viewpoint and new phrasings, point to multi-view predictors and stronger language grounding as next steps.
+
+
+%========================================================================================
+\section{Challenges Experienced}
+%========================================================================================
+
+Our first setting, one cube pushed between two regions, was too narrow to test multi-step reasoning or generalisation, so we built the dataset of Section~\ref{S:data}. Aimed candidates turned out to reveal their instruction, so we added the wrong-image and 256-candidate tests (Section~\ref{S:disc}). Large pretrained action-conditioned world models needed more time and compute than one 16\,GB GPU allowed, so we compared the frozen encoders they build on instead.
+
+
+%========================================================================================
+\section{Broader Impact and Limitations}
+%========================================================================================
+
+Choosing actions by predicted outcome rather than by instruction--action correlation matters for safety: a plausible but scene-inappropriate action fails silently. Limitations: two seeds, small test sets, open-loop evaluation in simulation, and a 256-candidate test added after early results; a baseline trained with mismatched-image negatives could be stronger. Next steps are multi-view or pretrained predictors and closed-loop execution.
+
+%----------------------------------------------------------------------------------------
+%	Bibliography
+%----------------------------------------------------------------------------------------
+{\small
+\bibliography{bibliography/refs}{}
+\bibliographystyle{plain}}
+
+\end{document}
