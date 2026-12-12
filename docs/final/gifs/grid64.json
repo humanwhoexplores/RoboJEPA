@@ -1,0 +1,22 @@
+{
+ "text": "the can should end up in the drawer",
+ "ok_positions": [
+  26,
+  31,
+  44,
+  51,
+  55
+ ],
+ "n_ok": 5,
+ "frames": 110,
+ "size": [
+  938,
+  938
+ ],
+ "first_steps": [
+  "opened=True",
+  "opened=True",
+  "opened=True",
+  "opened=True"
+ ]
+}

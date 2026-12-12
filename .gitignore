@@ -219,9 +219,21 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# RoboJEPA: generated data and local artifacts (dataset is published as a GitHub release)
-data/*/
-features.npz
-*.npz
-*.zip
-.DS_Store
+# project
+data/
+features/
+features_v4/
+runs_v4/
+runs/
+features_v5/
+features_rj/
+runs_v5/
+runs_rj/
+features_v6/
+features_v7/
+features_v7x/
+runs_v6/
+runs_v7/
+runs_v7b/
+runs_v7x/
+MUJOCO_LOG.TXT

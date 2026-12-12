@@ -1,0 +1,123 @@
+{
+ "drawer": {
+  "gif": "drawer.gif",
+  "text": "the can should end up in the drawer",
+  "steps": [
+   "drawer",
+   "drop"
+  ],
+  "frames": 197
+ },
+ "fam_blocks": {
+  "gif": "fam_blocks.gif",
+  "text": "stack the yellow L-block on the green cube",
+  "steps": [
+   "stack"
+  ],
+  "frames": 156,
+  "scene": "v7s11_00000"
+ },
+ "fam_containers": {
+  "gif": "fam_containers.gif",
+  "text": "put the cereal box on top of the bread",
+  "steps": [
+   "stack"
+  ],
+  "frames": 119,
+  "scene": "v7s11_00001"
+ },
+ "fam_stacking": {
+  "gif": "fam_stacking.gif",
+  "text": "put the can on the platform",
+  "steps": [
+   "drop"
+  ],
+  "frames": 96,
+  "scene": "v7s11_00014"
+ },
+ "fam_rolling": {
+  "gif": "fam_rolling.gif",
+  "text": "move the tube between the yellow ball nearest the orange zone and the L-block",
+  "steps": [
+   "drop"
+  ],
+  "frames": 145,
+  "scene": "v7s11_00003"
+ },
+ "fam_chain": {
+  "gif": "fam_chain.gif",
+  "text": "the L-block should end up in the orange zone",
+  "steps": [
+   "place"
+  ],
+  "frames": 149,
+  "scene": "v7s11_00004"
+ },
+ "fam_tools": {
+  "gif": "fam_tools.gif",
+  "text": "get the bread to the left of the ball",
+  "steps": [
+   "drop"
+  ],
+  "frames": 126,
+  "scene": "v7s11_00005"
+ },
+ "fam2_blocks": {
+  "gif": "fam2_blocks.gif",
+  "goal": "in_zone|1|0",
+  "text": "in_zone: object 1 (cube)",
+  "steps": [
+   "push"
+  ],
+  "frames": 97,
+  "scene": "v7s11_00000"
+ },
+ "fam2_containers": {
+  "gif": "fam2_containers.gif",
+  "goal": "inside|0|f0",
+  "text": "inside: object 0 (bread)",
+  "steps": [
+   "drop"
+  ],
+  "frames": 123,
+  "scene": "v7s11_00001"
+ },
+ "fam2_stacking": {
+  "gif": "fam2_stacking.gif",
+  "goal": "on_top|0|3",
+  "text": "on_top: object 0 (can)",
+  "steps": [
+   "stack"
+  ],
+  "frames": 117,
+  "scene": "v7s11_00014"
+ },
+ "fam2_rolling": {
+  "gif": "fam2_rolling.gif",
+  "goal": "in_zone|2|0",
+  "text": "in_zone: object 2 (ball)",
+  "steps": [
+   "toss"
+  ],
+  "frames": 116,
+  "scene": "v7s11_00003"
+ },
+ "fam2_chain": {
+  "gif": "fam2_chain.gif",
+  "scene": "v7s11_00004",
+  "lying": 5,
+  "dominoes": 5,
+  "steps": [
+   "push"
+  ]
+ },
+ "lid": {
+  "gif": "fam2_tools.gif",
+  "text": "the cube should end up in the lidded box",
+  "steps": [
+   "lid",
+   "drop"
+  ],
+  "frames": 207
+ }
+}

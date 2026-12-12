@@ -1,0 +1,22 @@
+\begin{tabular}{@{}l r c c c c c c c c@{}}
+\toprule
+ & & & & \multicolumn{2}{c}{All instructions} & \multicolumn{2}{c}{One-step} & \multicolumn{2}{c}{Two-step} \\
+\cmidrule(lr){5-6} \cmidrule(lr){7-8} \cmidrule(l){9-10}
+Test set & $n$ & Random & Oracle & Direct & JEPA & Direct & JEPA & Direct & JEPA \\
+\midrule
+Validation & 128 & .32 & .73 & .56 & \textbf{.62} & .56 & \textbf{.59} & .56 & \textbf{.67} \\
+\midrule
+In distribution & 115 & .30 & .67 & .58 & \textbf{.63} & .55 & \textbf{.60} & .66 & \textbf{.67} \\
+\multicolumn{10}{@{}l}{\textit{Scene changes}} \\
+\quad New objects & 85 & .33 & .70 & .54 & \textbf{.62} & .51 & \textbf{.58} & .60 & \textbf{.70} \\
+\quad New physics & 87 & .33 & .70 & .57 & \textbf{.63} & .54 & \textbf{.60} & .63 & \textbf{.70} \\
+\quad New scene family & 82 & .33 & .72 & .52 & \textbf{.68}$^{*}$ & .54 & \textbf{.67}$^{*}$ & .48 & \textbf{.70}$^{*}$ \\
+\quad New positions & 82 & .31 & .76 & .57 & \textbf{.62} & .50 & \textbf{.57} & .68 & \textbf{.72} \\
+\multicolumn{10}{@{}l}{\textit{Input changes}} \\
+\quad New phrasings & 62 & .33 & .52 & .48 & .48 & .50 & \textbf{.51} & \textbf{.42} & .40 \\
+\quad New camera & 92 & .35 & .75 & \textbf{.57} & .47 & \textbf{.53} & .47 & \textbf{.67} & .48 \\
+\midrule
+All scene tests & 451 & .32 & .71 & .56 & \textbf{.64}$^{*}$ & .53 & \textbf{.60}$^{*}$ & .61 & \textbf{.70}$^{*}$ \\
+All seven test sets & 605 & .32 & .69 & .55 & \textbf{.60}$^{*}$ & .53 & \textbf{.57}$^{*}$ & .60 & \textbf{.64} \\
+\bottomrule
+\end{tabular}
